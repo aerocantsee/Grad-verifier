@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CredentialVerify — v4.1</title>
+<link rel="stylesheet" href="./styles.css">
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.15.0/dist/ethers.umd.min.js" defer></script>
+<script src="./js/config.js" defer></script>
+<script src="./js/blockchain.js" defer></script>
+<script src="./js/app.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js" defer></script>
+</head>
+<body x-data="credentialApp()" x-init="init()">
+<header class="topbar">
+  <div class="brand">Credential<span>Verify</span></div>
+  <div class="network" x-text="networkLabel"></div>
+</header>
+
+<main class="container">
+  <section x-show="page === 'home'" x-cloak>
+    <div class="hero">
+      <p class="eyebrow">Academic credential service</p>
+      <h1>Choose a service</h1>
+      <p class="muted">Select the service that matches what you need to do.</p>
+    </div>
+    <div class="role-grid">
+      <button class="role-card" @click="page='student'">
+        <span class="role-icon">S</span><span><strong>Student</strong><small>View and share your academic credentials.</small></span>
+      </button>
+      <button class="role-card" @click="page='verifier'">
+        <span class="role-icon">V</span><span><strong>Employer / Verifier</strong><small>Verify whether a certificate is authentic.</small></span>
+      </button>
+      <button class="role-card" @click="page='registrar'">
+        <span class="role-icon">R</span><span><strong>Registrar</strong><small>Register and revoke institutional credentials.</small></span>
+      </button>
+    </div>
+  </section>
+
+  <section x-show="page === 'student'" x-cloak>
+    <button class="back" @click="page='home'">← Back</button>
+    <div class="hero"><p class="eyebrow">Student</p><h1>Credential sharing</h1><p class="muted">Use the verifier service to demonstrate that a credential is authentic.</p></div>
+    <div class="card"><h2>Verify a credential</h2><p>For the prototype, students can use the same PDF verification flow as an employer.</p><button class="primary" @click="page='verifier'">Open verifier</button></div>
+  </section>
+
+  <section x-show="page === 'verifier'" x-cloak>
+    <button class="back" @click="page='home'">← Back</button>
+    <div class="hero"><p class="eyebrow">Employer / Verifier</p><h1>Verify a certificate</h1><p class="muted">No wallet is required. The PDF is hashed locally and checked against Sepolia.</p></div>
+    <div class="card">
+      <label class="dropzone" :class="{selected: verifierFile}">
+        <input type="file" accept=".pdf,application/pdf" @change="setFile($event,'verifier')">
+        <span class="upload-icon">PDF</span>
+        <strong x-text="verifierFile ? verifierFile.name : 'Select a certificate PDF'"></strong>
+        <small x-text="verifierFile ? formatBytes(verifierFile.size) : 'The file stays in your browser.'"></small>
+      </label>
+      <div class="actions"><button class="primary" :disabled="!verifierFile || verifierLoading" @click="verifyCertificate()" x-text="verifierLoading ? 'Checking…' : 'Verify certificate'"></button><button class="secondary" x-show="verifierFile" @click="clearVerifier()">Clear</button></div>
+      <div class="status info" x-show="verifierInfo" x-text="verifierInfo"></div>
+      <div class="status error" x-show="verifierError" x-text="verifierError"></div>
+      <div class="result valid" x-show="verificationResult==='valid'"><b>✓ Certificate verified</b><p>This exact PDF hash is registered as a valid certificate.</p><code x-text="verifierHash"></code></div>
+      <div class="result invalid" x-show="verificationResult==='invalid'"><b>✕ Certificate not verified</b><p>No currently valid certificate with this exact PDF hash was found.</p><code x-text="verifierHash"></code></div>
+    </div>
+  </section>
+
+  <section x-show="page === 'registrar'" x-cloak>
+    <button class="back" @click="page='home'">← Back</button>
+    <div class="hero"><p class="eyebrow">Registrar</p><h1>Credential administration</h1><p class="muted">Connect the university wallet to register or revoke certificates.</p></div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="section-head"><div><h2>Registrar access</h2><p>Diagnostic information is shown explicitly so authorization errors are not hidden.</p></div><button class="primary" @click="connectRegistrar()" x-text="walletConnected ? 'Refresh wallet' : 'Connect wallet'"></button></div>
+
+        <div class="diagnostics">
+          <div><span>Wallet</span><code x-text="account || 'Not connected'"></code></div>
+          <div><span>Network</span><code x-text="chainId ? networkLabel + ' (' + chainId + ')' : 'Unknown'"></code></div>
+          <div><span>Contract</span><code x-text="contractAddress"></code></div>
+          <div><span>Contract owner</span><code x-text="ownerAddress || 'Not read yet'"></code></div>
+          <div><span>Authorization</span><strong :class="ownerStatusClass" x-text="ownerStatus"></strong></div>
+        </div>
+        <div class="status warning" x-show="ownerReadError" x-text="ownerReadError"></div>
+        <div class="status error" x-show="registrarError" x-text="registrarError"></div>
+        <div class="status success" x-show="registrarInfo" x-text="registrarInfo"></div>
+      </div>
+
+      <div class="card">
+        <h2>Register certificate</h2>
+        <p>Register the exact SHA-256 hash of the PDF. MetaMask will ask you to confirm the blockchain transaction.</p>
+        <label class="dropzone compact" :class="{selected: registerFile}">
+          <input type="file" accept=".pdf,application/pdf" @change="setFile($event,'register')">
+          <span class="upload-icon">PDF</span>
+          <strong x-text="registerFile ? registerFile.name : 'Select certificate PDF'"></strong>
+          <small x-text="registerFile ? formatBytes(registerFile.size) : 'PDF only'"></small>
+        </label>
+        <div class="actions"><button class="primary" :disabled="!registerFile || registrarBusy" @click="registerCertificate()" x-text="registrarBusy ? registrarStage : 'Register certificate'"></button><button class="secondary" x-show="registerFile" @click="clearRegister()">Clear</button></div>
+      </div>
+
+      <div class="card">
+        <h2>Revoke certificate</h2>
+        <p>Revoke a previously registered certificate. This changes blockchain state and requires the authorized wallet.</p>
+        <label class="dropzone compact" :class="{selected: revokeFile}">
+          <input type="file" accept=".pdf,application/pdf" @change="setFile($event,'revoke')">
+          <span class="upload-icon">PDF</span>
+          <strong x-text="revokeFile ? revokeFile.name : 'Select certificate PDF'"></strong>
+          <small x-text="revokeFile ? formatBytes(revokeFile.size) : 'PDF only'"></small>
+        </label>
+        <div class="actions"><button class="danger" :disabled="!revokeFile || registrarBusy" @click="revokeCertificate()" x-text="registrarBusy ? registrarStage : 'Revoke certificate'"></button><button class="secondary" x-show="revokeFile" @click="clearRevoke()">Clear</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
